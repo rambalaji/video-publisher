@@ -126,9 +126,10 @@ def _member_bytes(archive: zipfile.ZipFile, info: zipfile.ZipInfo, limit: int) -
 
 
 def read_artifact(zip_path: Path, outdir: Path, *, synthetic: bool, text_check: TextCheck,
-                  max_seconds: int | None) -> Video:
+                  max_seconds: int | None, platform_max_seconds: int = MAX_SECONDS) -> Video:
     """The checked video from a downloaded `video` artifact zip; `video.mp4` is written to `outdir`. `synthetic`:
-    the description must end with the AI-voice line. `max_seconds` is the channel's; `text_check` is the desk's."""
+    the description must end with the AI-voice line. `max_seconds` is the channel's; `platform_max_seconds` is the
+    tightest limit of the channel's platforms (platforms.reel_max_seconds); `text_check` is the desk's."""
     try:
         archive = zipfile.ZipFile(zip_path)
     except (zipfile.BadZipFile, OSError):
@@ -147,7 +148,7 @@ def read_artifact(zip_path: Path, outdir: Path, *, synthetic: bool, text_check: 
         except (zipfile.BadZipFile, OSError, RuntimeError, EOFError):  # a corrupt or encrypted member
             raise ContractError("an artifact entry could not be read") from None
     video_id, title, description = parse_meta(meta_bytes)
-    seconds = check_mp4(video_bytes)
+    seconds = check_mp4(video_bytes, platform_max_seconds)
     if max_seconds is not None and seconds > max_seconds:
         raise ContractError(f"{VIDEO_FILE} is {seconds:.1f} s long; this channel allows at most {max_seconds} s")
     check_text(title, description)
@@ -281,7 +282,7 @@ def _duration_seconds(data: bytes, start: int, end: int) -> float:
     return duration / timescale
 
 
-def check_mp4(data: bytes) -> float:
+def check_mp4(data: bytes, max_seconds: int = MAX_SECONDS) -> float:
     """An MP4 with one video track at 1080x1920, of a length every platform takes; its length in seconds. Parsed
     here, without ffprobe."""
     boxes = list(_boxes(data, 0, len(data)))
@@ -301,6 +302,6 @@ def check_mp4(data: bytes) -> float:
     if (width, height) != (WIDTH, HEIGHT):
         raise ContractError(f"{VIDEO_FILE} is {width}x{height}, not {WIDTH}x{HEIGHT}")
     seconds = _duration_seconds(data, *mvhd)
-    if not MIN_SECONDS <= seconds <= MAX_SECONDS:
-        raise ContractError(f"{VIDEO_FILE} is {seconds:.1f} s long; it must be {MIN_SECONDS} to {MAX_SECONDS} s")
+    if not MIN_SECONDS <= seconds <= max_seconds:
+        raise ContractError(f"{VIDEO_FILE} is {seconds:.1f} s long; it must be {MIN_SECONDS} to {max_seconds} s")
     return seconds

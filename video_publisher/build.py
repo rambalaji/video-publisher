@@ -27,7 +27,7 @@ from video_publisher.contract import (
     read_evidence,
 )
 from video_publisher.errors import Refused
-from video_publisher.platforms import ALL_PLATFORMS
+from video_publisher.platforms import ALL_PLATFORMS, reel_max_seconds
 
 WORKFLOW = "build-video.yml"
 WORKFLOW_PATH = f".github/workflows/{WORKFLOW}"
@@ -113,7 +113,8 @@ def fetch_video(actions: Actions, channel: ChannelConfig, run_id: int, workdir: 
         return None
     zip_path = _download(actions, repo, run_id, artifact, workdir / ZIP_NAME, MAX_ARTIFACT_BYTES)
     video = read_artifact(zip_path, workdir / "video", synthetic=channel.synthetic_voice, text_check=text_check,
-                          max_seconds=channel.max_seconds)
+                          max_seconds=channel.max_seconds,
+                          platform_max_seconds=reel_max_seconds(channel.platforms))
     evidence = _artifact(rows, EVIDENCE_ARTIFACT, MAX_EVIDENCE_ARTIFACT_BYTES, run_id)
     if evidence is None:
         if channel.evidence_required:

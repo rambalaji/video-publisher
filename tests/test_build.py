@@ -148,3 +148,18 @@ def test_a_rebuild_with_other_bytes_is_not_the_same(tmp_path):
     _, video, _, config = _run(tmp_path)
     record = video_ref(config, RUN_ID, video)
     assert not same_bytes(record.model_copy(update={"meta_sha256": "c" * 64}), video)
+
+
+def test_a_youtube_only_channel_takes_a_reel_up_to_180_seconds(tmp_path):
+    youtube_only = {"platforms": ["youtube"], "meta_secrets": None}
+    at_cap = FakeActions(result=artifact_zip({"video.mp4": mp4(seconds=180.0), "meta.json": meta()}))
+    assert _run(tmp_path / "ok", actions=at_cap, max_seconds=180, **youtube_only)[1] is not None
+    over = FakeActions(result=artifact_zip({"video.mp4": mp4(seconds=180.5), "meta.json": meta()}))
+    with pytest.raises(ContractError, match="it must be 3 to 180 s"):
+        _run(tmp_path / "over", actions=over, **youtube_only)
+
+
+def test_a_channel_with_facebook_or_instagram_refuses_a_reel_over_90_seconds(tmp_path):
+    long = FakeActions(result=artifact_zip({"video.mp4": mp4(seconds=120.0), "meta.json": meta()}))
+    with pytest.raises(ContractError, match="it must be 3 to 90 s"):
+        _run(tmp_path, actions=long)

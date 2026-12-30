@@ -120,7 +120,7 @@ def test_a_bad_max_seconds_fails_loudly(seconds, why):
         _config(max_seconds=seconds)
 
 
-def test_max_seconds_is_optional_and_may_equal_the_platform_limit():
+def test_max_seconds_is_optional_and_may_equal_the_platforms_limit():
     assert _config().max_seconds is None and _config(max_seconds=90).max_seconds == 90
 
 
@@ -141,3 +141,15 @@ def test_app_secrets_are_names_with_the_channel_prefix():
 def test_bad_app_secrets_fail_loudly(app, why):
     with pytest.raises(ValidationError, match=why):
         _config(app_secrets=app)
+
+
+def test_a_youtube_only_channel_may_allow_up_to_180_seconds():
+    youtube_only = {"platforms": ["youtube"], "meta_secrets": None}
+    assert _config(**youtube_only, max_seconds=180).max_seconds == 180
+    with pytest.raises(ValidationError, match="over the 180 s"):
+        _config(**youtube_only, max_seconds=181)
+
+
+def test_a_channel_with_facebook_or_instagram_stays_at_90_seconds():
+    with pytest.raises(ValidationError, match="over the 90 s"):
+        _config(platforms=["youtube", "instagram"], max_seconds=120)

@@ -13,7 +13,7 @@ from typing import Annotated, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from video_publisher.platforms import FACEBOOK, INSTAGRAM, REEL_MAX_SECONDS, YOUTUBE
+from video_publisher.platforms import FACEBOOK, INSTAGRAM, YOUTUBE, reel_max_seconds
 
 CHANNEL_KIND = "video-channel"
 SCHEMA_VERSION = 1
@@ -118,9 +118,10 @@ class ChannelConfig(Strict):
             raise ValueError("platforms has facebook or instagram but meta_secrets is missing")
         if YOUTUBE in self.platforms and self.youtube_secrets is None:
             raise ValueError("platforms has youtube but youtube_secrets is missing")
-        if self.max_seconds is not None and self.max_seconds > REEL_MAX_SECONDS:
-            raise ValueError(f"max_seconds {self.max_seconds} is over the {REEL_MAX_SECONDS} s every platform takes; "
-                             "it can only tighten that limit")
+        limit = reel_max_seconds(self.platforms)
+        if self.max_seconds is not None and self.max_seconds > limit:
+            raise ValueError(f"max_seconds {self.max_seconds} is over the {limit} s every platform of this channel "
+                             "takes; it can only tighten that limit")
         for secrets in (self.meta_secrets, self.youtube_secrets, self.app_secrets):
             for name in (secrets.model_dump().values() if secrets else ()):
                 if not name.startswith(self.secret_prefix):
