@@ -7,6 +7,7 @@ or response body is copied into an error, only the HTTP status and Google's one-
 
 Once the file has been sent, anything that is not a clear refusal (5xx, network error, an answer without a video id)
 raises PublishUnknown, so the job records it for a human check instead of uploading a second copy."""
+import http.client
 import json
 import re
 import urllib.error
@@ -43,7 +44,7 @@ def _reason(error: urllib.error.HTTPError) -> str:
     try:
         body = json.loads(error.read())["error"]
         reason = body if isinstance(body, str) else body["errors"][0]["reason"]
-    except (ValueError, KeyError, IndexError, TypeError, OSError):
+    except (ValueError, KeyError, IndexError, TypeError, OSError, http.client.HTTPException):
         return ""
     return f" ({reason})" if isinstance(reason, str) and REASON.fullmatch(reason) else ""
 
@@ -54,7 +55,7 @@ def _open(request: urllib.request.Request, timeout: int, step: str, read: Callab
             return read(response)
     except urllib.error.HTTPError as exc:
         raise PublishError(f"{step} failed: HTTP {exc.code}{_reason(exc)}", exc.code) from None
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
         raise PublishError(f"{step} failed: network error ({type(exc).__name__})") from None
     except ValueError:
         raise PublishError(f"{step} failed: the response was not JSON") from None
@@ -97,7 +98,7 @@ class YouTubePublisher:
         _check_text(title, description)
         granted = self._token({"grant_type": "refresh_token",
                                **{field: credentials[field] for field in CREDENTIAL_FIELDS}})
-        access_token = granted.get("access_token")
+        access_token = granted.get("access_token") if isinstance(granted, dict) else None
         if not access_token:
             raise PublishError("youtube login returned no access token")
         data = reel.read_bytes()
@@ -118,7 +119,7 @@ class YouTubePublisher:
             if exc.status is not None and exc.status < SERVER_ERROR_FLOOR:
                 raise
             raise PublishUnknown(f"{unknown} ({exc})") from None
-        video_id = body.get("id")
+        video_id = body.get("id") if isinstance(body, dict) else None
         if not isinstance(video_id, str) or not VIDEO_ID.fullmatch(video_id):
             raise PublishUnknown(unknown)
         return video_id

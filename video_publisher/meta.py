@@ -10,6 +10,7 @@ draft holds them. Account ids come only from the channel's secrets.
 
 A failure after the publish request was sent, where Meta may already have posted (timeout, network error, 5xx),
 raises PublishUnknown, so the job records the platform as needing a human check instead of posting it again."""
+import http.client
 import json
 import time
 import urllib.error
@@ -50,7 +51,7 @@ Get = Callable[[str, str], dict]
 def _meta_code(error: urllib.error.HTTPError) -> str:
     try:
         code = json.loads(error.read()).get("error", {}).get("code")
-    except (ValueError, AttributeError, OSError):
+    except (ValueError, AttributeError, OSError, http.client.HTTPException):
         return "none"
     return str(code) if isinstance(code, int) else "none"
 
@@ -61,7 +62,7 @@ def _send(request: urllib.request.Request, timeout: int, step: str) -> dict:
             return json.loads(response.read())
     except urllib.error.HTTPError as exc:
         raise MetaError(f"{step} failed: HTTP {exc.code}, Meta error code {_meta_code(exc)}", exc.code) from None
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
         raise MetaError(f"{step} failed: network error ({type(exc).__name__})") from None
     except ValueError:
         raise MetaError(f"{step} failed: the response was not JSON") from None
@@ -86,7 +87,7 @@ def _get(url: str, token: str) -> dict:
 
 
 def _id(body: dict, key: str, step: str) -> str:
-    value = body.get(key)
+    value = body.get(key) if isinstance(body, dict) else None
     if not isinstance(value, str) or not value:
         raise MetaError(f"{step} returned no {key}")
     return value
@@ -116,7 +117,7 @@ class MetaPublisher:
         endpoint = f"{GRAPH}/{page_id}/video_reels"
         video_id = _id(self._form(endpoint, token, {"upload_phase": "start"}), "video_id", "facebook start")
         uploaded = self._upload(f"{RUPLOAD_FACEBOOK}/{video_id}", token, reel.read_bytes())
-        if uploaded.get("success") is not True:
+        if not isinstance(uploaded, dict) or uploaded.get("success") is not True:
             raise MetaError("facebook upload was not accepted")
         _publishing(lambda: self._form(endpoint, token, {
             "video_id": video_id, "upload_phase": "finish", "video_state": "PUBLISHED", "description": caption,
@@ -128,7 +129,7 @@ class MetaPublisher:
         container = _id(self._form(f"{GRAPH}/{ig_user_id}/media", token, {
             "media_type": "REELS", "upload_type": "resumable", "caption": caption, **label}), "id", "instagram container")
         uploaded = self._upload(f"{RUPLOAD_INSTAGRAM}/{container}", token, reel.read_bytes())
-        if uploaded.get("success") is not True:
+        if not isinstance(uploaded, dict) or uploaded.get("success") is not True:
             raise MetaError("instagram upload was not accepted")
         self._wait_for_instagram(container, token)
         body = _publishing(lambda: self._form(f"{GRAPH}/{ig_user_id}/media_publish", token, {"creation_id": container}),
@@ -137,7 +138,8 @@ class MetaPublisher:
 
     def _wait_for_instagram(self, container: str, token: str) -> None:
         for attempt in range(POLL_MAX_ATTEMPTS):
-            status = self._get(f"{GRAPH}/{container}?fields=status_code", token).get("status_code")
+            answer = self._get(f"{GRAPH}/{container}?fields=status_code", token)
+            status = answer.get("status_code") if isinstance(answer, dict) else None
             if status == IG_FINISHED:
                 return
             if status in IG_FAILED:
@@ -164,7 +166,7 @@ def _publishing(call: Callable[[], dict], step: str, succeeded: Callable[[dict],
         if exc.status is not None and exc.status < SERVER_ERROR_FLOOR:
             raise
         raise PublishUnknown(f"{step}: result unknown, Meta may have posted ({exc}); check the account by hand") from None
-    if not succeeded(body):
+    if not isinstance(body, dict) or not succeeded(body):
         raise PublishUnknown(f"{step}: Meta answered without confirming the post; check the account by hand")
     return body
 

@@ -20,11 +20,15 @@ from video_publisher.build import fetch_video
 from video_publisher.channel import ChannelConfig
 from video_publisher.contract import ContractError, TextCheck, Video, VideoRef
 from video_publisher.errors import Refused
-from video_publisher.ledger import UNKNOWN_POST
+from video_publisher.ledger import UNKNOWN_POST, published_marker
 from video_publisher.platforms import ALL_PLATFORMS, YOUTUBE
 from video_publisher.publishing import PublishError, PublishUnknown
 
+__all__ = ["UNKNOWN_POST", "Approval", "Outcome", "PublishRefused", "marker_comment", "needed_secrets",
+           "publish_approved", "secret_fields", "targets"]
+
 ENV_LIVE = "PUBLISH_LIVE"
+MARKER_SOURCE = "video-publisher"  # the default marker word; a desk with older markers passes its own
 LIVE_VALUE = "true"  # exactly this; anything else (unset, "True", "1") is a dry run
 
 
@@ -58,6 +62,15 @@ class VideoPublisher(Protocol):
     def publish(self, reel: Path, title: str, description: str, credentials: Mapping[str, str],
                 synthetic: bool = False) -> str:
         """Uploads the reel with this title and description; returns the video id. Raises PublishError on failure."""
+
+
+def marker_comment(platform: str, pin: str, result: str, source: str = MARKER_SOURCE) -> str:
+    """The whole comment a desk's `mark` writes: the marker line (ledger.published_marker) and one line of text."""
+    if result == UNKNOWN_POST:
+        note = f"{platform}: result unknown. It will not be retried; remove this comment to allow a retry."
+    else:
+        note = f"Published to {platform}."
+    return f"{published_marker(source, platform, pin, result)}\n{note}"
 
 
 def secret_fields(channel: ChannelConfig, platform: str) -> dict[str, str]:
@@ -141,6 +154,9 @@ def _post(platform: str, send: Callable[[], str], mark: Callable[[str, str], Non
         raise PublishRefused(f"{platform} result unknown: {exc}") from None
     except PublishError as exc:
         raise PublishRefused(f"{platform} was not posted: {exc}") from None
+    except Exception as exc:  # noqa: BLE001  a publisher bug after the request went out: never retry it
+        mark(platform, UNKNOWN_POST)
+        raise PublishRefused(f"{platform} result unknown: unexpected {type(exc).__name__}") from None
     mark(platform, post_id)
     return f"{platform}={post_id}"
 

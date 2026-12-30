@@ -84,11 +84,12 @@ def _first_marker(comments: list[dict], bot: str) -> datetime | None:
     return min(times, default=None)
 
 
-def entries(issues: list[dict], channel_id: str, bot: str) -> list[Entry]:
+def entries(issues: list[dict], channel: ChannelConfig, bot: str) -> list[Entry]:
+    """One entry per issue; other keys in the dicts (title, comment ids) are ignored."""
     found = []
     for issue in issues:
         try:
-            ref = parse_ref(issue["body"], channel_id)
+            ref = parse_ref(issue["body"], channel.id)
         except ContractError as exc:
             raise LedgerError(f"video item #{issue['number']} cannot be read ({exc}); fix it before any build") from None
         comments = issue["comments"]

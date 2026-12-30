@@ -1,6 +1,10 @@
 """MetaPublisher against fake HTTP: what it sends, when it stops, and that a maybe-posted result is never a refusal."""
+import http.client
+import urllib.error
+
 import pytest
 
+from video_publisher import meta as meta_module
 from video_publisher.meta import (
     GRAPH,
     POLL_INTERVAL_SECONDS,
@@ -204,3 +208,63 @@ def test_no_ai_label_is_sent_unless_asked(reel):
     meta.publisher().publish("facebook", reel, CAPTION, CREDENTIALS)
     meta.publisher().publish("instagram", reel, CAPTION, CREDENTIALS)
     assert not any("is_ai_generated" in fields for _, fields in meta.sent)
+
+
+# --- answers that are not what Meta documents: never a crash, never a retry ---------------------------------------
+
+class _BrokenBody:
+    def read(self, *args):
+        raise http.client.IncompleteRead(b"")
+
+    def close(self):
+        pass
+
+
+@pytest.mark.parametrize("error", [http.client.RemoteDisconnected("gone"), http.client.IncompleteRead(b"x")])
+def test_a_broken_http_answer_is_a_meta_error_not_a_crash(monkeypatch, error):
+    def urlopen(request, timeout):
+        raise error
+    monkeypatch.setattr(meta_module.urllib.request, "urlopen", urlopen)
+    with pytest.raises(MetaError, match="network error") as raised:
+        meta_module._form_post(f"{GRAPH}/ig-1/media_publish", TOKEN, {"creation_id": "c"})
+    assert raised.value.status is None and TOKEN not in str(raised.value)
+
+
+def test_an_error_body_that_cannot_be_read_still_gives_the_status(monkeypatch):
+    def urlopen(request, timeout):
+        raise urllib.error.HTTPError(GRAPH, 400, "Bad", {}, _BrokenBody())
+    monkeypatch.setattr(meta_module.urllib.request, "urlopen", urlopen)
+    with pytest.raises(MetaError, match="HTTP 400, Meta error code none"):
+        meta_module._get(f"{GRAPH}/c", TOKEN)
+
+
+def test_a_dropped_connection_on_the_publish_call_may_have_posted(reel):
+    fake = Meta(posts={"media_publish": [MetaError("media_publish failed: network error (RemoteDisconnected)")]})
+    with pytest.raises(PublishUnknown):
+        fake.publisher().publish("instagram", reel, CAPTION, CREDENTIALS)
+
+
+@pytest.mark.parametrize("platform,posts", [
+    ("facebook", {"video_reels": [{"video_id": "vid-1"}, ["success"]]}),
+    ("instagram", {"media_publish": [["ig-post-1"]]}),
+])
+def test_a_publish_answer_that_is_not_an_object_is_unknown(reel, platform, posts):
+    with pytest.raises(PublishUnknown):
+        Meta(posts=posts).publisher().publish(platform, reel, CAPTION, CREDENTIALS)
+
+
+@pytest.mark.parametrize("fake", [
+    lambda: Meta(posts={"video_reels": [["vid-1"]]}),
+    lambda: Meta(uploads=[["ok"]]),
+], ids=["start", "upload"])
+def test_an_answer_that_is_not_an_object_before_publishing_is_a_refusal(reel, fake):
+    with pytest.raises(MetaError) as raised:
+        fake().publisher().publish("facebook", reel, CAPTION, CREDENTIALS)
+    assert not isinstance(raised.value, PublishUnknown)
+
+
+def test_an_instagram_status_that_is_not_an_object_stops(reel):
+    fake = Meta(statuses=[["FINISHED"]])
+    with pytest.raises(MetaError, match="unexpected status"):
+        fake.publisher().publish("instagram", reel, CAPTION, CREDENTIALS)
+    assert not any(url.endswith("media_publish") for url, _ in fake.sent)

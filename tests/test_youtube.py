@@ -1,6 +1,10 @@
 """The YouTube publisher against a fake Google: no network, and no token or response body ever reaches an error."""
+import http.client
+import urllib.error
+
 import pytest
 
+from video_publisher import youtube
 from video_publisher.publishing import PublishError, PublishUnknown
 from video_publisher.youtube import YouTubePublisher
 
@@ -118,3 +122,56 @@ def test_no_synthetic_media_flag_unless_asked(reel):
     google = Google()
     upload(google, reel)
     assert "containsSyntheticMedia" not in google.calls[1][3]["status"]
+
+
+# --- answers that are not what Google documents: never a crash, never a retry -------------------------------------
+
+class _BrokenBody:
+    def read(self, *args):
+        raise http.client.IncompleteRead(b"")
+
+    def close(self):
+        pass
+
+
+@pytest.mark.parametrize("error", [http.client.RemoteDisconnected("gone"), http.client.IncompleteRead(b"x")])
+def test_a_broken_http_answer_is_a_publish_error_not_a_crash(monkeypatch, error):
+    def urlopen(request, timeout):
+        raise error
+    monkeypatch.setattr(youtube.urllib.request, "urlopen", urlopen)
+    with pytest.raises(PublishError, match="network error") as raised:
+        youtube._put(SESSION, "acc-value", b"x")
+    assert raised.value.status is None and "acc-value" not in str(raised.value)
+
+
+def test_an_error_body_that_cannot_be_read_still_gives_the_status(monkeypatch):
+    def urlopen(request, timeout):
+        raise urllib.error.HTTPError(SESSION, 403, "Forbidden", {}, _BrokenBody())
+    monkeypatch.setattr(youtube.urllib.request, "urlopen", urlopen)
+    with pytest.raises(PublishError, match=r"HTTP 403$"):
+        youtube._put(SESSION, "acc-value", b"x")
+
+
+def test_a_dropped_connection_on_the_upload_may_have_posted(monkeypatch, reel):
+    def urlopen(request, timeout):
+        raise http.client.RemoteDisconnected("gone")
+    monkeypatch.setattr(youtube.urllib.request, "urlopen", urlopen)
+    google = Google()
+    publisher = YouTubePublisher(token_post=google.token, start=google.start)  # the real _put
+    with pytest.raises(PublishUnknown, match="result unknown"):
+        publisher.publish(reel, "Title", "Words", CREDENTIALS)
+
+
+@pytest.mark.parametrize("answer", [["dQw4w9WgXcQ"], "dQw4w9WgXcQ", None])
+def test_an_upload_answer_that_is_not_an_object_is_unknown(reel, answer):
+    google = Google()
+    google.put_reply = answer
+    with pytest.raises(PublishUnknown, match="result unknown"):
+        google.publisher().publish(reel, "Title", "Words", CREDENTIALS)
+
+
+def test_a_login_answer_that_is_not_an_object_sends_nothing(reel):
+    google = Google(token=["acc-value"])
+    with pytest.raises(PublishError, match="no access token"):
+        google.publisher().publish(reel, "Title", "Words", CREDENTIALS)
+    assert [call[0] for call in google.calls] == ["token"]
