@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "video-publisher"
+version = "0.1.0"
+description = "Checks a built short video and publishes it, unlisted, once a person has approved it."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = ["pydantic>=2.6", "pyyaml>=6"]
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff==0.17.3"]
+
+[tool.setuptools.packages.find]
+include = ["video_publisher*"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
