@@ -50,10 +50,12 @@ def run_name(channel_id: str, request: str) -> str:
 
 
 def _checked_run(row: dict, repo: str, title: str) -> dict:
-    """The run is this repo's build-video, started by a dispatch, with our run name; anything else is refused."""
+    """The run is this repo's build-video, started by a dispatch, with our run name; anything else is refused.
+    GitHub can show a just-dispatched run before its run-name is set (the bare workflow name, seen 31 Dec), so the
+    name is only held against a finished run; a run is never used before it has finished."""
     if row["repository"] != repo or row["path"] != WORKFLOW_PATH or row["event"] != "workflow_dispatch":
         raise BuildError(f"run {row['id']} is not a dispatched {WORKFLOW_PATH} run in {repo}")
-    if row["display_title"] != title:
+    if row["status"] == COMPLETED and row["display_title"] != title:
         raise BuildError(f"run {row['id']} does not carry this request's run name")
     return row
 

@@ -86,6 +86,17 @@ def test_a_run_with_another_run_name_is_not_used(tmp_path):
         _run(tmp_path, actions=FakeActions(return_id=False, title="build-video ch-test someone-else"))
 
 
+def test_a_run_shown_before_its_run_name_is_set_is_waited_for(tmp_path):
+    """31 Dec: the first read of a just-dispatched run had the bare workflow name, and the build was refused."""
+    run_id, video, _, _ = _run(tmp_path, actions=FakeActions(status_polls=2, early_title="build-video"))
+    assert run_id == RUN_ID and video is not None
+
+
+def test_a_finished_run_with_another_run_name_is_refused(tmp_path):
+    with pytest.raises(BuildError, match="does not carry this request's run name"):
+        _run(tmp_path, actions=FakeActions(title="build-video ch-test someone-else"))
+
+
 def test_a_run_of_another_workflow_is_refused(tmp_path):
     with pytest.raises(BuildError, match="is not a dispatched"):
         _run(tmp_path, actions=FakeActions(path=".github/workflows/deploy.yml"))

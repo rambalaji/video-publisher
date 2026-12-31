@@ -112,13 +112,14 @@ class FakeActions:
     """A stub build-video in the brand repo. `result` is a zip's bytes, None (nothing new) or "failure"."""
 
     def __init__(self, result=b"", *, return_id=True, title=None, path=".github/workflows/build-video.yml",
-                 expired=False, status_polls=0, artifact_size=None, artifacts=None, evidence=b""):
+                 expired=False, status_polls=0, artifact_size=None, artifacts=None, evidence=b"", early_title=None):
         self.result = artifact_zip() if result == b"" else result
         self.evidence = evidence_zip() if evidence == b"" else evidence  # None: the run uploaded no evidence
         self.return_id, self.title, self.path, self.expired = return_id, title, path, expired
         self.status_polls, self.artifact_size, self._artifacts = status_polls, artifact_size, artifacts
         self.dispatched, self.downloads = [], 0
         self.run_title = ""
+        self.early_title = early_title  # what GitHub shows while the run is unfinished, before its run-name is set
 
     def default_branch(self, repo):
         return "main"
@@ -135,7 +136,8 @@ class FakeActions:
         done = self.status_polls <= 0
         self.status_polls -= 1
         conclusion = "failure" if self.result == "failure" else "success"
-        return {"id": RUN_ID, "display_title": self.run_title, "path": self.path, "event": "workflow_dispatch",
+        title = self.early_title if self.early_title is not None and not done else self.run_title
+        return {"id": RUN_ID, "display_title": title, "path": self.path, "event": "workflow_dispatch",
                 "status": "completed" if done else "in_progress", "conclusion": conclusion if done else None,
                 "repository": BRAND_REPO}
 
