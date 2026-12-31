@@ -275,6 +275,14 @@ def test_check_mp4_returns_the_length():
     assert check_mp4(mp4(seconds=42.5)) == 42.5
 
 
+def test_check_mp4_takes_the_platforms_limit():
+    assert check_mp4(mp4(seconds=180.0), 180) == 180.0
+    with pytest.raises(ContractError, match="it must be 3 to 180 s"):
+        check_mp4(mp4(seconds=181.0), 180)
+    with pytest.raises(ContractError, match="it must be 3 to 90 s"):
+        check_mp4(mp4(seconds=91.0))  # the default is still the tightest platform's
+
+
 def test_a_video_over_max_seconds_is_refused_and_one_at_it_passes(tmp_path):
     with pytest.raises(ContractError, match="20.5 s long; this channel allows at most 20 s"):
         _built(tmp_path, seconds=20.5, max_seconds=20)
