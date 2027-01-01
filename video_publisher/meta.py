@@ -13,6 +13,7 @@ raises PublishUnknown, so the job records the platform as needing a human check 
 import http.client
 import json
 import re
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -34,6 +35,10 @@ AI_FLAG = "is_ai_generated"  # Graph API v27: video_reels and ig-user/media, a s
 AI_FLAG_VALUE = "true"
 POLL_MAX_ATTEMPTS = 5
 SERVER_ERROR_FLOOR = 500
+# A refused Instagram container or file upload has posted nothing, so it is tried again on a fresh container.
+# Card 151 (1 Jan 2027) was refused twice with HTTP 400 and accepted unchanged on the third try.
+IG_UPLOAD_ATTEMPTS = 3
+IG_UPLOAD_RETRY_SECONDS = 60
 
 FACEBOOK = "facebook"
 INSTAGRAM = "instagram"
@@ -57,6 +62,10 @@ REASON_TOKEN_SHAPE = re.compile(r"[A-Za-z0-9_-]{24,}")
 REASON_MAX_CHARS = 160
 
 
+def _safe_text(text: str) -> str:
+    return REASON_TOKEN_SHAPE.sub("[dropped]", REASON_UNSAFE.sub("", text)).strip()[:REASON_MAX_CHARS]
+
+
 def _meta_detail(error: urllib.error.HTTPError) -> str:
     """'Meta error code N[, subcode M][, Type: message]' from an error body, never the body itself."""
     try:
@@ -75,7 +84,7 @@ def _meta_detail(error: urllib.error.HTTPError) -> str:
     if isinstance(kind, str) and REASON_TYPE.fullmatch(kind):
         detail += f", {kind}"
         if isinstance(message, str):
-            safe = REASON_TOKEN_SHAPE.sub("[dropped]", REASON_UNSAFE.sub("", message)).strip()[:REASON_MAX_CHARS]
+            safe = _safe_text(message)
             if safe:
                 detail += f": {safe}"
     return detail
@@ -151,15 +160,47 @@ class MetaPublisher:
         return video_id
 
     def _instagram(self, reel: Path, caption: str, token: str, ig_user_id: str, label: dict) -> str:
-        container = _id(self._form(f"{GRAPH}/{ig_user_id}/media", token, {
-            "media_type": "REELS", "upload_type": "resumable", "caption": caption, **label}), "id", "instagram container")
-        uploaded = self._upload(f"{RUPLOAD_INSTAGRAM}/{container}", token, reel.read_bytes())
-        if not isinstance(uploaded, dict) or uploaded.get("success") is not True:
-            raise MetaError("instagram upload was not accepted")
+        container = self._instagram_upload(reel, caption, token, ig_user_id, label)
         self._wait_for_instagram(container, token)
         body = _publishing(lambda: self._form(f"{GRAPH}/{ig_user_id}/media_publish", token, {"creation_id": container}),
                            "instagram publish", lambda body: isinstance(body.get("id"), str) and bool(body["id"]))
         return body["id"]
+
+    def _instagram_upload(self, reel: Path, caption: str, token: str, ig_user_id: str, label: dict) -> str:
+        """A container with the file accepted. Before media_publish nothing is posted, so a refusal is retried."""
+        reasons = []
+        for attempt in range(1, IG_UPLOAD_ATTEMPTS + 1):
+            container = None
+            try:
+                container = _id(self._form(f"{GRAPH}/{ig_user_id}/media", token, {
+                    "media_type": "REELS", "upload_type": "resumable", "caption": caption, **label}),
+                    "id", "instagram container")
+                uploaded = self._upload(f"{RUPLOAD_INSTAGRAM}/{container}", token, reel.read_bytes())
+                if not isinstance(uploaded, dict) or uploaded.get("success") is not True:
+                    raise MetaError("instagram upload was not accepted")
+                return container
+            except MetaError as exc:
+                reason = f"attempt {attempt}: {exc}{self._container_status(container, token)}"
+                reasons.append(reason)
+                print(f"instagram {reason}", file=sys.stderr)  # the run log keeps every attempt's reason
+            if attempt < IG_UPLOAD_ATTEMPTS:
+                self._sleep(IG_UPLOAD_RETRY_SECONDS)
+        raise MetaError(f"instagram upload refused {IG_UPLOAD_ATTEMPTS} times; nothing was published. "
+                        + "; ".join(reasons))
+
+    def _container_status(self, container: str | None, token: str) -> str:
+        """Meta's own status line for a refused container, for the log. Empty when there is none to read."""
+        if container is None:
+            return ""
+        try:
+            answer = self._get(f"{GRAPH}/{container}?fields=status_code,status", token)
+        except MetaError:
+            return ""
+        if not isinstance(answer, dict):
+            return ""
+        parts = [_safe_text(answer[key]) for key in ("status_code", "status") if isinstance(answer.get(key), str)]
+        parts = [part for part in parts if part]
+        return f" (container: {', '.join(parts)})" if parts else ""
 
     def _wait_for_instagram(self, container: str, token: str) -> None:
         for attempt in range(POLL_MAX_ATTEMPTS):

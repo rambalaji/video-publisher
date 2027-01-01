@@ -7,6 +7,8 @@ import pytest
 from video_publisher import meta as meta_module
 from video_publisher.meta import (
     GRAPH,
+    IG_UPLOAD_ATTEMPTS,
+    IG_UPLOAD_RETRY_SECONDS,
     POLL_INTERVAL_SECONDS,
     POLL_MAX_ATTEMPTS,
     RUPLOAD_FACEBOOK,
@@ -114,7 +116,9 @@ def test_an_upload_meta_does_not_accept_never_publishes(reel, platform):
     with pytest.raises(MetaError, match="upload was not accepted") as caught:
         meta.publisher().publish(platform, reel, CAPTION, CREDENTIALS)
     assert not isinstance(caught.value, PublishUnknown)
-    assert len(meta.sent) == 1
+    # Instagram tries a fresh container each time; neither platform ever reaches its publish call.
+    assert len(meta.sent) == (1 if platform == "facebook" else IG_UPLOAD_ATTEMPTS)
+    assert not any(url.endswith(("media_publish",)) or fields.get("upload_phase") == "finish" for url, fields in meta.sent)
 
 
 def test_a_start_without_a_video_id_is_a_refusal(reel):
@@ -303,3 +307,34 @@ def test_an_odd_reason_type_is_left_out(monkeypatch):
     _refused(monkeypatch, b'{"debug_info":{"type":"bad type!","message":"m"}}')
     with pytest.raises(MetaError, match=r"Meta error code none$"):
         meta_module._get(f"{GRAPH}/c", TOKEN)
+
+
+def test_a_refused_instagram_upload_is_retried_on_a_fresh_container_and_then_posts(reel, capsys):
+    refused = MetaError("upload failed: HTTP 400, Meta error code none, ProcessingFailedError: Request processing failed", 400)
+    meta = Meta(posts={"media": [{"id": "c-1"}, {"id": "c-2"}, {"id": "c-3"}]},
+                uploads=[refused, refused, {"success": True}],
+                statuses=[{"status_code": "ERROR", "status": "Error: upload refused"}, {"status_code": "ERROR"},
+                          {"status_code": "FINISHED"}])
+    assert meta.publisher().publish("instagram", reel, CAPTION, CREDENTIALS) == "ig-post-1"
+    assert [url for url, _ in meta.uploaded] == [f"{RUPLOAD_INSTAGRAM}/c-{n}" for n in (1, 2, 3)]
+    assert meta.slept == [IG_UPLOAD_RETRY_SECONDS, IG_UPLOAD_RETRY_SECONDS]
+    assert sum(url.endswith("media_publish") for url, _ in meta.sent) == 1
+    log = capsys.readouterr().err
+    assert "attempt 1: upload failed: HTTP 400" in log and "ProcessingFailedError" in log
+    assert "(container: ERROR, Error: upload refused)" in log and TOKEN not in log
+
+
+def test_instagram_gives_up_after_its_attempts_with_every_reason_and_nothing_published(reel):
+    meta = Meta(uploads=[MetaError("upload failed: HTTP 400, Meta error code none", 400)],
+                statuses=[{"status_code": "ERROR"}])
+    with pytest.raises(MetaError, match=f"refused {IG_UPLOAD_ATTEMPTS} times; nothing was published") as caught:
+        meta.publisher().publish("instagram", reel, CAPTION, CREDENTIALS)
+    assert not isinstance(caught.value, PublishUnknown)
+    assert all(f"attempt {n}:" in str(caught.value) for n in range(1, IG_UPLOAD_ATTEMPTS + 1))
+    assert not any(url.endswith("media_publish") for url, _ in meta.sent)
+
+
+def test_a_container_that_cannot_be_created_is_retried_without_a_status_read(reel):
+    meta = Meta(posts={"media": [MetaError("media failed: HTTP 500, Meta error code 2", 500), {"id": "c-2"}]})
+    assert meta.publisher().publish("instagram", reel, CAPTION, CREDENTIALS) == "ig-post-1"
+    assert meta.polled == [f"{GRAPH}/c-2?fields=status_code"]
