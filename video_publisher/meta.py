@@ -12,6 +12,7 @@ A failure after the publish request was sent, where Meta may already have posted
 raises PublishUnknown, so the job records the platform as needing a human check instead of posting it again."""
 import http.client
 import json
+import re
 import time
 import urllib.error
 import urllib.request
@@ -48,12 +49,36 @@ Upload = Callable[[str, str, bytes], dict]
 Get = Callable[[str, str], dict]
 
 
-def _meta_code(error: urllib.error.HTTPError) -> str:
+# Meta's upload host answers a refused file with `debug_info` {type, message} and no numeric code. Only those two
+# fields are kept, cut down to safe characters; long runs of letters and digits (a token shape) are dropped.
+REASON_TYPE = re.compile(r"[A-Za-z]{1,64}")
+REASON_UNSAFE = re.compile(r"[^A-Za-z0-9 .,:;'()/_-]")
+REASON_TOKEN_SHAPE = re.compile(r"[A-Za-z0-9_-]{24,}")
+REASON_MAX_CHARS = 160
+
+
+def _meta_detail(error: urllib.error.HTTPError) -> str:
+    """'Meta error code N[, subcode M][, Type: message]' from an error body, never the body itself."""
     try:
-        code = json.loads(error.read()).get("error", {}).get("code")
+        body = json.loads(error.read())
     except (ValueError, AttributeError, OSError, http.client.HTTPException):
-        return "none"
-    return str(code) if isinstance(code, int) else "none"
+        return "Meta error code none"
+    if not isinstance(body, dict):
+        return "Meta error code none"
+    graph = body.get("error") if isinstance(body.get("error"), dict) else {}
+    code, subcode = graph.get("code"), graph.get("error_subcode")
+    detail = f"Meta error code {code if isinstance(code, int) else 'none'}"
+    if isinstance(subcode, int):
+        detail += f", subcode {subcode}"
+    debug = body.get("debug_info") if isinstance(body.get("debug_info"), dict) else {}
+    kind, message = debug.get("type"), debug.get("message")
+    if isinstance(kind, str) and REASON_TYPE.fullmatch(kind):
+        detail += f", {kind}"
+        if isinstance(message, str):
+            safe = REASON_TOKEN_SHAPE.sub("[dropped]", REASON_UNSAFE.sub("", message)).strip()[:REASON_MAX_CHARS]
+            if safe:
+                detail += f": {safe}"
+    return detail
 
 
 def _send(request: urllib.request.Request, timeout: int, step: str) -> dict:
@@ -61,7 +86,7 @@ def _send(request: urllib.request.Request, timeout: int, step: str) -> dict:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.loads(response.read())
     except urllib.error.HTTPError as exc:
-        raise MetaError(f"{step} failed: HTTP {exc.code}, Meta error code {_meta_code(exc)}", exc.code) from None
+        raise MetaError(f"{step} failed: HTTP {exc.code}, {_meta_detail(exc)}", exc.code) from None
     except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
         raise MetaError(f"{step} failed: network error ({type(exc).__name__})") from None
     except ValueError:
