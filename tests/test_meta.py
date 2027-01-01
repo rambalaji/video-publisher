@@ -268,3 +268,38 @@ def test_an_instagram_status_that_is_not_an_object_stops(reel):
     with pytest.raises(MetaError, match="unexpected status"):
         fake.publisher().publish("instagram", reel, CAPTION, CREDENTIALS)
     assert not any(url.endswith("media_publish") for url, _ in fake.sent)
+
+
+def _refused(monkeypatch, body: bytes):
+    import io
+    def urlopen(request, timeout):
+        raise urllib.error.HTTPError(GRAPH, 400, "Bad", {}, io.BytesIO(body))
+    monkeypatch.setattr(meta_module.urllib.request, "urlopen", urlopen)
+
+
+def test_an_upload_refusal_names_metas_reason(monkeypatch):
+    _refused(monkeypatch, b'{"debug_info":{"retriable":false,"type":"ProcessingFailedError","message":"Request processing failed"}}')
+    with pytest.raises(MetaError, match=r"HTTP 400, Meta error code none, ProcessingFailedError: Request processing failed$"):
+        meta_module._upload("https://rupload.facebook.com/ig-api-upload/v27.0/c", TOKEN, b"x")
+
+
+def test_a_graph_refusal_names_its_subcode(monkeypatch):
+    _refused(monkeypatch, b'{"error":{"code":100,"error_subcode":2207026,"message":"secret detail"}}')
+    with pytest.raises(MetaError, match=r"Meta error code 100, subcode 2207026$") as raised:
+        meta_module._get(f"{GRAPH}/c", TOKEN)
+    assert "secret detail" not in str(raised.value)
+
+
+def test_a_reason_never_carries_a_token_or_markup(monkeypatch):
+    body = ('{"debug_info":{"type":"OAuthException","message":"<b>bad</b> token ' + TOKEN + 'EAAGm0PX4ZCpsBAabcdef1234567890"}}').encode()
+    _refused(monkeypatch, body)
+    with pytest.raises(MetaError) as raised:
+        meta_module._get(f"{GRAPH}/c", TOKEN)
+    text = str(raised.value)
+    assert TOKEN not in text and "EAAGm0PX4ZCpsBA" not in text and "<" not in text and "[dropped]" in text
+
+
+def test_an_odd_reason_type_is_left_out(monkeypatch):
+    _refused(monkeypatch, b'{"debug_info":{"type":"bad type!","message":"m"}}')
+    with pytest.raises(MetaError, match=r"Meta error code none$"):
+        meta_module._get(f"{GRAPH}/c", TOKEN)
