@@ -13,7 +13,7 @@ from typing import Annotated, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from video_publisher.platforms import FACEBOOK, INSTAGRAM, YOUTUBE, reel_max_seconds
+from video_publisher.platforms import FACEBOOK, INSTAGRAM, YOUTUBE, YOUTUBE_UNLISTED, reel_max_seconds
 
 CHANNEL_KIND = "video-channel"
 SCHEMA_VERSION = 1
@@ -95,6 +95,7 @@ class ChannelConfig(Strict):
     evidence_required: bool  # no default: true means a build without its evidence artifact is refused
     meta_secrets: MetaSecretNames | None = None
     youtube_secrets: YouTubeSecretNames | None = None
+    youtube_privacy: Literal["unlisted", "public"] = YOUTUBE_UNLISTED  # public reaches the Shorts feed; unlisted never
     # Live only when this AND the desk's PUBLISH_LIVE are true; otherwise every publish is a dry run.
     publish_live: bool = False
     max_seconds: PositiveInt | None = None  # a build longer than this is refused and never posted
@@ -118,6 +119,8 @@ class ChannelConfig(Strict):
             raise ValueError("platforms has facebook or instagram but meta_secrets is missing")
         if YOUTUBE in self.platforms and self.youtube_secrets is None:
             raise ValueError("platforms has youtube but youtube_secrets is missing")
+        if YOUTUBE not in self.platforms and self.youtube_privacy != YOUTUBE_UNLISTED:
+            raise ValueError("youtube_privacy is set but platforms has no youtube")
         limit = reel_max_seconds(self.platforms)
         if self.max_seconds is not None and self.max_seconds > limit:
             raise ValueError(f"max_seconds {self.max_seconds} is over the {limit} s every platform of this channel "
