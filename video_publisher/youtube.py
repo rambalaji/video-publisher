@@ -1,9 +1,9 @@
 """Uploads one approved reel to one channel's own YouTube account through the Data API (resumable upload).
 
 The refresh token is exchanged for a short-lived access token, an upload session is opened with the title and
-description, and the file is sent once. The video is always unlisted, not made for kids, and subscribers are not
-notified. The access token travels only in the Authorization header and only to a googleapis.com address; no token
-or response body is copied into an error, only the HTTP status and Google's one-word reason.
+description, and the file is sent once. The video is unlisted unless the caller asks for public (never private), not
+made for kids, and subscribers are not notified. The access token travels only in the Authorization header and only
+to a googleapis.com address; no token or response body is copied into an error, only the HTTP status and Google's one-word reason.
 
 Once the file has been sent, anything that is not a clear refusal (5xx, network error, an answer without a video id)
 raises PublishUnknown, so the job records it for a human check instead of uploading a second copy."""
@@ -16,13 +16,13 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from urllib.parse import urlencode, urlparse
 
+from video_publisher.platforms import YOUTUBE_PRIVACIES, YOUTUBE_UNLISTED
 from video_publisher.publishing import PublishError, PublishUnknown
 
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 UPLOAD_URL = "https://www.googleapis.com/upload/youtube/v3/videos?" + urlencode(
     {"uploadType": "resumable", "part": "snippet,status", "notifySubscribers": "false"})
 UPLOAD_HOST_SUFFIX = ".googleapis.com"
-PRIVACY_STATUS = "unlisted"
 TITLE_MAX_CHARS = 100
 DESCRIPTION_MAX_BYTES = 5000
 HTTP_TIMEOUT_SECONDS = 30
@@ -89,9 +89,11 @@ class YouTubePublisher:
         self._token, self._start, self._put = token_post, start, put
 
     def publish(self, reel: Path, title: str, description: str, credentials: Mapping[str, str],
-                synthetic: bool = False) -> str:
+                synthetic: bool = False, privacy: str = YOUTUBE_UNLISTED) -> str:
         """Returns the video id. Raises PublishError, or PublishUnknown if it may be on the channel.
-        `synthetic` sets status.containsSyntheticMedia; off, the field is not sent."""
+        `synthetic` sets status.containsSyntheticMedia; off, the field is not sent. `privacy` is unlisted or public."""
+        if privacy not in YOUTUBE_PRIVACIES:
+            raise PublishError(f"youtube privacy must be one of {', '.join(YOUTUBE_PRIVACIES)}; nothing was sent")
         for field in CREDENTIAL_FIELDS:
             if not credentials.get(field):
                 raise PublishError(f"{field} is not set")
@@ -104,7 +106,7 @@ class YouTubePublisher:
         data = reel.read_bytes()
         session = self._start(UPLOAD_URL, access_token, {
             "snippet": {"title": title, "description": description},
-            "status": {"privacyStatus": PRIVACY_STATUS, "selfDeclaredMadeForKids": False,
+            "status": {"privacyStatus": privacy, "selfDeclaredMadeForKids": False,
                        **({"containsSyntheticMedia": True} if synthetic else {})}}, len(data))
         address = urlparse(session)
         if address.scheme != "https" or not (address.hostname or "").endswith(UPLOAD_HOST_SUFFIX):

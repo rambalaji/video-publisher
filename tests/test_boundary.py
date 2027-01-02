@@ -44,7 +44,7 @@ class Platforms:
     def __init__(self):
         self.seen, self.failed = [], False
 
-    def publish(self, *args, synthetic=False):
+    def publish(self, *args, synthetic=False, privacy="unlisted"):
         self.seen.append(json.dumps([str(a) for a in args]))
         if args[0] == "instagram" and not self.failed:
             self.failed = True

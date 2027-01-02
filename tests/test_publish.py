@@ -55,8 +55,9 @@ class YouTube:
     def __init__(self, fail=None):
         self.calls, self.fail = [], fail
 
-    def publish(self, reel, title, description, credentials, synthetic=False):
+    def publish(self, reel, title, description, credentials, synthetic=False, privacy="unlisted"):
         self.calls.append((reel.read_bytes(), title, description, dict(credentials), synthetic))
+        self.privacy = privacy
         if self.fail:
             raise self.fail
         return "yt-42"
@@ -124,6 +125,16 @@ def test_a_channel_without_synthetic_voice_sends_no_ai_flag(tmp_path, built):
     meta_pub, youtube = Meta(), YouTube()
     run(tmp_path, built, env=LIVE, meta_pub=meta_pub, youtube=youtube, channel=channel)
     assert {call[4] for call in meta_pub.calls} == {False} and youtube.calls[0][4] is False
+
+
+def test_youtube_gets_the_channels_privacy_and_unlisted_by_default(tmp_path, built):
+    youtube = YouTube()
+    run(tmp_path, built, env=LIVE, youtube=youtube)
+    assert youtube.privacy == "unlisted"
+    public = load_channel(CHANNEL_ID, channel_dir(tmp_path / "public", youtube_privacy="public"))
+    youtube = YouTube()
+    run(tmp_path, built, env=LIVE, youtube=youtube, channel=public)
+    assert youtube.privacy == "public"
 
 
 def test_publish_downloads_the_artifact_again(tmp_path, built):

@@ -46,6 +46,9 @@ def test_these_settings_have_no_default(key):
     ({"approval": {"kind": "issue", "approver": "REPLACEME"}}, "placeholders"),
     ({"videos_per_week": 0}, "greater than 0"),
     ({"extra": 1}, "Extra inputs"),
+    ({"youtube_privacy": "private"}, "youtube_privacy"),
+    ({"youtube_privacy": "Public"}, "youtube_privacy"),
+    ({"platforms": ["facebook"], "youtube_privacy": "public"}, "platforms has no youtube"),
     ({"slack": {"channel_id": CHANNEL, "approvers": [APPROVER]}}, "Extra inputs"),  # the old block is gone
 ])
 def test_bad_channel_config_fails_loudly(overrides, why):
@@ -102,6 +105,11 @@ def test_a_bad_approval_target_fails_loudly(approval, why):
 
 
 # --- per-channel video settings: claims pack, publish_live, max_seconds, app_secrets ------------------------------
+
+def test_youtube_privacy_defaults_to_unlisted_and_may_be_public():
+    assert _config().youtube_privacy == "unlisted"
+    assert _config(youtube_privacy="public").youtube_privacy == "public"
+
 
 def test_the_claims_pack_is_a_free_name_the_desk_resolves():
     assert _config(pipeline="learning", claims_pack="any-pack").claims_pack == "any-pack"

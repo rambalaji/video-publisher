@@ -15,3 +15,9 @@ def reel_max_seconds(platforms) -> int:
     if not platforms:
         raise ValueError("no platforms, so no reel length limit")
     return min(PLATFORM_MAX_SECONDS[platform] for platform in platforms)
+
+
+# Who can see a YouTube upload. Unlisted (the default) never reaches the Shorts feed; public does. Private is not
+# offered: a private upload is seen by no one, so an Approve would publish nothing.
+YOUTUBE_UNLISTED, YOUTUBE_PUBLIC = "unlisted", "public"
+YOUTUBE_PRIVACIES = (YOUTUBE_UNLISTED, YOUTUBE_PUBLIC)

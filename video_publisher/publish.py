@@ -21,7 +21,7 @@ from video_publisher.channel import ChannelConfig
 from video_publisher.contract import ContractError, TextCheck, Video, VideoRef
 from video_publisher.errors import Refused
 from video_publisher.ledger import UNKNOWN_POST, published_marker
-from video_publisher.platforms import ALL_PLATFORMS, YOUTUBE
+from video_publisher.platforms import ALL_PLATFORMS, YOUTUBE, YOUTUBE_UNLISTED
 from video_publisher.publishing import PublishError, PublishUnknown
 
 __all__ = ["UNKNOWN_POST", "Approval", "Outcome", "PublishRefused", "marker_comment", "needed_secrets",
@@ -60,8 +60,9 @@ class MetaReelPublisher(Protocol):
 
 class VideoPublisher(Protocol):
     def publish(self, reel: Path, title: str, description: str, credentials: Mapping[str, str],
-                synthetic: bool = False) -> str:
-        """Uploads the reel with this title and description; returns the video id. Raises PublishError on failure."""
+                synthetic: bool = False, privacy: str = YOUTUBE_UNLISTED) -> str:
+        """Uploads the reel with this title and description at this privacy (unlisted or public); returns the video
+        id. Raises PublishError on failure."""
 
 
 def marker_comment(platform: str, pin: str, result: str, source: str = MARKER_SOURCE) -> str:
@@ -135,13 +136,15 @@ def _approved_video(actions: Actions, channel: ChannelConfig, ref: VideoRef, wor
 
 
 def _sender(platform: str, meta: MetaReelPublisher | None, youtube: VideoPublisher | None, video: Video,
-            credentials: Mapping[str, str], synthetic: bool) -> Callable[[], str]:
+            credentials: Mapping[str, str], channel: ChannelConfig) -> Callable[[], str]:
     """The one call that posts to this platform, with the words the approver saw."""
     publisher = youtube if platform == YOUTUBE else meta
     if publisher is None:
         raise PublishRefused(f"no {platform} publisher was given; nothing more was posted")
+    synthetic = channel.synthetic_voice
     if platform == YOUTUBE:
-        return lambda: youtube.publish(video.path, video.title, video.description, credentials, synthetic=synthetic)
+        return lambda: youtube.publish(video.path, video.title, video.description, credentials, synthetic=synthetic,
+                                       privacy=channel.youtube_privacy)
     return lambda: meta.publish(platform, video.path, video.description, credentials, synthetic=synthetic)
 
 
@@ -187,6 +190,6 @@ def publish_approved(actions: Actions, channel: ChannelConfig, ref: VideoRef, ap
     posted = []
     for platform in platforms:
         credentials = {field: env[name] for field, name in secret_fields(channel, platform).items()}
-        send = _sender(platform, meta, youtube, video, credentials, channel.synthetic_voice)
+        send = _sender(platform, meta, youtube, video, credentials, channel)
         posted.append(_post(platform, send, mark))
     return Outcome(channel.id, pin, True, "published " + " ".join(posted), tuple(every))

@@ -47,8 +47,8 @@ def reel(tmp_path):
     return path
 
 
-def upload(google, reel, title="A headline", description="A caption", credentials=CREDENTIALS):
-    return google.publisher().publish(reel, title, description, credentials)
+def upload(google, reel, title="A headline", description="A caption", credentials=CREDENTIALS, **options):
+    return google.publisher().publish(reel, title, description, credentials, **options)
 
 
 def test_uploads_unlisted_not_for_kids_without_notifying_subscribers(reel):
@@ -175,3 +175,17 @@ def test_a_login_answer_that_is_not_an_object_sends_nothing(reel):
     with pytest.raises(PublishError, match="no access token"):
         google.publisher().publish(reel, "Title", "Words", CREDENTIALS)
     assert [call[0] for call in google.calls] == ["token"]
+
+
+def test_a_public_upload_asks_google_for_public(reel):
+    google = Google()
+    upload(google, reel, privacy="public")
+    assert google.calls[1][3]["status"]["privacyStatus"] == "public"
+
+
+@pytest.mark.parametrize("privacy", ["private", "Public", "", "unlisted "])
+def test_any_other_privacy_is_refused_before_login(reel, privacy):
+    google = Google()
+    with pytest.raises(PublishError, match="privacy must be one of unlisted, public"):
+        upload(google, reel, privacy=privacy)
+    assert google.calls == []
